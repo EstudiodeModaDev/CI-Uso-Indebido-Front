@@ -394,6 +394,9 @@ backend = "postgres"
 [functions.sincronizacion-you]
 verify_jwt = false
 
+[functions.iniciar-sincronizacion-you]
+verify_jwt = false
+
 [functions.keep-db-awake]
 verify_jwt = false
 

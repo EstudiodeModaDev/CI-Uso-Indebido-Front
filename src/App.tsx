@@ -11,6 +11,7 @@ import { AuthProvider } from './contexts/AuthContext'
 import type { ReactNode } from 'react'
 import { useAuth } from './Funcionalidades/authentication/hooks/useAuthentication'
 import { ROLE_CONTROL_INTERNO, ROLE_TIENDAS } from './models/auth'
+import React from 'react'
 
 // Carga diferida: esta página trae la librería de parseo de Excel (xlsx), que solo
 // necesitan los administradores que suben el archivo, no el resto de usuarios.
@@ -53,13 +54,18 @@ function ProtectedRoute({ children, requireRole, blockRole }: ProtectedRouteProp
 }
 
 function RoleRedirect() {
-  const { hasRole, loading, } = useAuth()
+  const { hasRole, loading, session} = useAuth()
+
+  React.useEffect(() => {
+    console.log(session?.access_token)
+  }, [session?.access_token])
 
 
   if (loading) return <p>Validando permisos</p>
 
   return <Navigate to={hasRole(ROLE_TIENDAS) ? '/otp' : '/historial-codigos'} replace />
 }
+
 
 function App() {
 

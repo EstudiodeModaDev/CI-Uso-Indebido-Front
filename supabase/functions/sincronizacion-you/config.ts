@@ -17,6 +17,19 @@ function parsePositiveInt(raw: string, variableName: string): number {
   return parsed;
 }
 
+function optionalPositiveInt(name: string, fallback: number): number {
+  const raw = Deno.env.get(name);
+  return raw ? parsePositiveInt(raw, name) : fallback;
+}
+
+function parsePercent(raw: string, variableName: string): number {
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed) || parsed <= 0 || parsed > 100) {
+    throw new ConfigError(variableName);
+  }
+  return parsed;
+}
+
 function getSupabaseServiceRoleKey(): string {
   const direct = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
   if (direct) {
@@ -40,10 +53,20 @@ function getSupabaseServiceRoleKey(): string {
   }
 }
 
+const DEFAULT_NOTIFY_TO = "dpalacios@estudiodemoda.com.co";
+
+function parseEmailList(raw: string): string[] {
+  return raw
+    .split(/[,;]/)
+    .map((value) => value.trim())
+    .filter((value) => value.length > 0);
+}
+
 export function loadConfig(): EnvConfig {
   const defaultRoleIdRaw = requireEnv("DEFAULT_ROLE_ID");
   const graphTimeoutMsRaw = Deno.env.get("GRAPH_TIMEOUT_MS");
   const authMinimumPasswordLengthRaw = Deno.env.get("AUTH_MINIMUM_PASSWORD_LENGTH");
+  const reconcileMaxDisablePercentRaw = Deno.env.get("RECONCILE_MAX_DISABLE_PERCENT");
 
   return {
     msTenantId: requireEnv("MS_TENANT_ID"),
@@ -60,5 +83,19 @@ export function loadConfig(): EnvConfig {
       ? parsePositiveInt(authMinimumPasswordLengthRaw, "AUTH_MINIMUM_PASSWORD_LENGTH")
       : 6,
     authPasswordRequirements: Deno.env.get("AUTH_PASSWORD_REQUIREMENTS") ?? "",
+    // Si en una conciliación saldrían más empleados que este porcentaje, se aborta:
+    // suele indicar una lectura incompleta de SharePoint y no bajas reales.
+    reconcileMaxDisablePercent: reconcileMaxDisablePercentRaw
+      ? parsePercent(reconcileMaxDisablePercentRaw, "RECONCILE_MAX_DISABLE_PERCENT")
+      : 35,
+    reconcileNotifyTo: parseEmailList(Deno.env.get("RECONCILE_NOTIFY_TO") ?? DEFAULT_NOTIFY_TO),
+    reconcileNotifyFrom: Deno.env.get("RECONCILE_NOTIFY_FROM")?.trim() || DEFAULT_NOTIFY_TO,
+    // Las Edge Functions se cortan a los 150s (gratis) / 400s (pago): cada invocación
+    // trabaja este tiempo y luego encadena la siguiente.
+    syncStepBudgetSeconds: optionalPositiveInt("SYNC_STEP_BUDGET_SECONDS", 40),
+    // Tope de registros por invocación para no pasar el límite de CPU (2s) de Edge Functions.
+    syncStepMaxRecords: optionalPositiveInt("SYNC_STEP_MAX_RECORDS", 40),
+    syncMaxTotalMinutes: optionalPositiveInt("SYNC_MAX_TOTAL_MINUTES", 240),
+    syncLockSeconds: optionalPositiveInt("SYNC_LOCK_SECONDS", 600),
   };
 }

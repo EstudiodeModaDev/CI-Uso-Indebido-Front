@@ -124,21 +124,86 @@ export function normalizePublicStatus(value: unknown): PublicStatus | null {
   return null;
 }
 
+export type SharePointField =
+  | "cedula"
+  | "nombres"
+  | "primer_apellido"
+  | "segundo_apellido"
+  | "telefono"
+  | "email"
+  | "estado_contrato";
+
+const SHAREPOINT_FIELDS: SharePointField[] = [
+  "cedula",
+  "nombres",
+  "primer_apellido",
+  "segundo_apellido",
+  "telefono",
+  "email",
+  "estado_contrato",
+];
+
+/** Columnas que pueden no existir en la lista (se mapean a ""). */
+const OPTIONAL_FIELDS: SharePointField[] = ["primer_apellido", "segundo_apellido", "telefono"];
+
+let cachedFieldMap: Record<SharePointField, string> | null = null;
+
+/**
+ * Nombre interno de cada columna en la lista de SharePoint. Por defecto es el mismo
+ * nombre lógico; se sobrescribe con el secreto SHAREPOINT_FIELD_MAP (JSON), p. ej.
+ * {"cedula":"Cedula","email":"field_5"}. Así un cambio de columnas no requiere código.
+ */
+export function getSharePointFieldMap(): Record<SharePointField, string> {
+  if (cachedFieldMap) {
+    return cachedFieldMap;
+  }
+  const map = Object.fromEntries(SHAREPOINT_FIELDS.map((field) => [field, field])) as Record<SharePointField, string>;
+  const raw = Deno.env.get("SHAREPOINT_FIELD_MAP");
+  if (raw) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      throw new Error("SHAREPOINT_FIELD_MAP no es un JSON valido");
+    }
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      throw new Error("SHAREPOINT_FIELD_MAP debe ser un objeto JSON");
+    }
+    for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
+      if (!SHAREPOINT_FIELDS.includes(key as SharePointField)) {
+        throw new Error(`SHAREPOINT_FIELD_MAP tiene una clave desconocida: ${key}`);
+      }
+      const optional = OPTIONAL_FIELDS.includes(key as SharePointField);
+      if (typeof value !== "string" || (!optional && !value.trim())) {
+        throw new Error(`SHAREPOINT_FIELD_MAP.${key} debe ser un texto no vacio`);
+      }
+      // "" en un campo opcional = la lista no tiene esa columna.
+      map[key as SharePointField] = value.trim();
+    }
+  }
+  cachedFieldMap = map;
+  return map;
+}
+
 export function normalizeSharePointRecord(item: { id: string; fields: Record<string, unknown> }): NormalizedSharePointRecord {
-  const primerApellido = normalizeNullableString(item.fields.primer_apellido);
-  const segundoApellido = normalizeNullableString(item.fields.segundo_apellido);
-  const active = isActiveContract(item.fields.estado_contrato);
+  const fieldMap = getSharePointFieldMap();
+  const f = (field: SharePointField): unknown => (fieldMap[field] ? item.fields[fieldMap[field]] : null);
+  const fullNameOnly = !fieldMap.primer_apellido && !fieldMap.segundo_apellido;
+  const primerApellido = normalizeNullableString(f("primer_apellido"));
+  const segundoApellido = normalizeNullableString(f("segundo_apellido"));
+  const active = isActiveContract(f("estado_contrato"));
 
   return {
     sourceId: item.id,
-    cedula: normalizeCedula(item.fields.cedula),
-    nombres: normalizeNullableString(item.fields.nombres),
+    cedula: normalizeCedula(f("cedula")),
+    nombres: normalizeNullableString(f("nombres")),
     primerApellido,
     segundoApellido,
     apellidos: joinLastNames(primerApellido, segundoApellido),
-    telefono: normalizePhone(item.fields.telefono),
-    email: normalizeEmail(item.fields.email),
-    estadoContratoRaw: item.fields.estado_contrato,
+    fullNameOnly,
+    telefono: normalizePhone(f("telefono")),
+    email: normalizeEmail(f("email")),
+    estadoContratoRaw: f("estado_contrato"),
     isActiveContract: active,
     publicStatus: active === true ? "ACTIVO" : active === false ? "INACTIVO" : null,
   };

@@ -133,6 +133,26 @@ export class AuthService {
     });
   }
 
+  /**
+   * Bloquea a un empleado que ya no aparece en YOU. A diferencia de disableUser,
+   * no hay registro de SharePoint: se conservan los metadatos existentes.
+   */
+  async disableMissingUser(user: User): Promise<User> {
+    const existingMetadata =
+      user.user_metadata && typeof user.user_metadata === "object"
+        ? { ...(user.user_metadata as Record<string, unknown>) }
+        : {};
+
+    return await this.updateUser(user.id, {
+      banDuration: "876000h",
+      userMetadata: {
+        ...existingMetadata,
+        estado: "INACTIVO",
+        deshabilitado_por: "SINCRONIZACION_YOU_AUSENTE",
+      },
+    });
+  }
+
   async reactivateUser(user: User, record: NormalizedSharePointRecord): Promise<User> {
     return await this.updateUser(user.id, {
       banDuration: "none",
@@ -181,7 +201,8 @@ export class AuthService {
       numero_documento: record.cedula,
       origen: "SHAREPOINT_YOU",
       estado,
-      requiere_cambio_password: true,
+      // Se conserva el valor existente; solo un usuario sin el dato queda en true.
+      requiere_cambio_password: existingMetadata.requiere_cambio_password ?? true,
       ...extra,
     };
   }

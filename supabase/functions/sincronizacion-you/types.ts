@@ -12,6 +12,8 @@ export type LogEntity =
 export type LogAction =
   | "SINCRONIZACION_INICIADA"
   | "SINCRONIZACION_FINALIZADA"
+  | "SINCRONIZACION_LOTE"
+  | "SINCRONIZACION_FALLIDA"
   | "USUARIO_CREADO"
   | "USUARIO_ACTUALIZADO"
   | "USUARIO_DESHABILITADO"
@@ -40,6 +42,23 @@ export interface EnvConfig {
   graphTimeoutMs: number;
   authMinimumPasswordLength: number;
   authPasswordRequirements: string;
+  reconcileMaxDisablePercent: number;
+  /**
+   * Destinatarios del reporte de la conciliación (registros sacados de la lista).
+   */
+  reconcileNotifyTo: string[];
+  /**
+   * Buzón desde el que se envía el reporte (Graph /users/{sender}/sendMail).
+   */
+  reconcileNotifyFrom: string;
+  /** Segundos de trabajo por invocación antes de encadenar la siguiente. */
+  syncStepBudgetSeconds: number;
+  /** Máximo de registros procesados por invocación. */
+  syncStepMaxRecords: number;
+  /** Duración máxima de una pasada completa encadenada, en minutos. */
+  syncMaxTotalMinutes: number;
+  /** Una pasada sin latido en este tiempo se considera muerta y se puede iniciar otra. */
+  syncLockSeconds: number;
 }
 
 export interface SyncRequestBody {
@@ -50,6 +69,15 @@ export interface SyncRequestBody {
   limit: number | null;
   offset: number | null;
   roleId: number | null;
+  /**
+   * null: la conciliación corre sola al terminar de recorrer la lista.
+   * true: se fuerza en esta ejecución. false: se omite.
+   */
+  reconcileMissing: boolean | null;
+  /**
+   * Sobrescribe RECONCILE_MAX_DISABLE_PERCENT solo para esta ejecución.
+   */
+  reconcileMaxDisablePercent: number | null;
 }
 
 export interface SharePointListItemFields {
@@ -89,6 +117,8 @@ export interface NormalizedSharePointRecord {
   primerApellido: string | null;
   segundoApellido: string | null;
   apellidos: string | null;
+  /** La lista trae el nombre completo en "nombres" y no tiene columnas de apellidos. */
+  fullNameOnly: boolean;
   telefono: string | null;
   email: string | null;
   estadoContratoRaw: unknown;
@@ -180,8 +210,72 @@ export interface SyncResponseBody {
     batchSize: number;
   };
   summary: SyncSummary;
+  reconciliation: ReconciliationResult;
   partialErrors: boolean;
   errors: ProcessingIssue[];
+}
+
+/**
+ * Empleado con el rol de la sincronización activo, con su usuario y persona.
+ */
+export interface ManagedUserRow {
+  idUsuarioRol: number;
+  usuario: {
+    id: number;
+    correo: string | null;
+    estado: string | null;
+    auth_user_id: string | null;
+  };
+  persona: {
+    id: string;
+    numero_documento: string | null;
+    nombres: string | null;
+    apellidos: string | null;
+    correo: string | null;
+    estado: string | null;
+  } | null;
+}
+
+/**
+ * Un empleado que la conciliación sacó (o intentó sacar) por no estar en YOU.
+ */
+export interface RemovedUserDetail {
+  usuarioId: number;
+  numeroDocumento: string | null;
+  nombre: string | null;
+  correo: string | null;
+  /**
+   * PENDIENTE: la conciliación se abortó por el tope de porcentaje y no se tocó.
+   */
+  accion: "USUARIO_INACTIVADO" | "ROL_INACTIVADO" | "PENDIENTE" | "ERROR";
+  error: string | null;
+}
+
+/**
+ * Resultado de inactivar a quienes ya no aparecen en la lista YOU.
+ */
+export interface ReconciliationResult {
+  executed: boolean;
+  /**
+   * Motivo por el que no se ejecutó o se abortó; null si terminó normal.
+   */
+  reason: string | null;
+  sharePointRecords: number;
+  activeUsersWithRole: number;
+  missing: number;
+  /**
+   * Usuario bloqueado en Auth e INACTIVO en PERSONAS, USUARIOS y el rol.
+   */
+  disabled: number;
+  /**
+   * Tenía otro rol activo: solo se inactivó el rol de la sincronización.
+   */
+  roleDisabled: number;
+  /**
+   * Sin cédula ni correo para comparar; no se tocan.
+   */
+  skipped: number;
+  errors: number;
 }
 
 export interface LocatedIdentity {
@@ -201,6 +295,37 @@ export interface SyncRunOptions {
   filters: SyncRequestBody;
   startedAt: string;
   roleId: number;
+}
+
+/**
+ * Estado de una pasada completa encadenada. Viaja en el body de cada
+ * auto-invocación (protegida con MIGRATION_SECRET).
+ */
+export interface SyncChainState {
+  runId: string;
+  phase: "process" | "reconcile";
+  /** Número de invocación dentro de la cadena (empieza en 1). */
+  step: number;
+  /** Reintento del mismo paso tras un error (empieza en 0). */
+  attempt: number;
+  chainStartedAt: string;
+  source: string;
+  dryRun: boolean;
+  roleId: number;
+  /** Último id de SharePoint procesado; null = desde el principio. */
+  afterItemId: string | null;
+  reconcileMissing: boolean | null;
+  reconcileMaxDisablePercent: number | null;
+  summary: SyncSummary;
+  errorSamples: ProcessingIssue[];
+}
+
+export interface PassStepResult {
+  done: boolean;
+  lastItemId: string | null;
+  total: number;
+  position: number;
+  processedThisStep: number;
 }
 
 export interface GraphBatchResult {

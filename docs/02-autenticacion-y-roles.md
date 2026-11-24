@@ -105,7 +105,7 @@ En modo `forced`, [CambiarPasswordModal.tsx](../src/components/Cuenta/CambiarPas
 
 - No se puede cerrar haciendo clic fuera ni con la ✕; el botón secundario es **Cerrar sesión**.
 - Valida que la contraseña tenga al menos 8 caracteres, que no sea igual al número de documento y que coincida con la confirmación.
-- Al guardar, `changePassword` llama a `supabase.auth.updateUser({ password })`, actualiza `USUARIOS.requiere_cambio_password = false` y `fecha_actualizacion`, y recarga el perfil. `ProtectedRoute` se vuelve a renderizar y muestra el contenido normal.
+- Al guardar, `changePassword` llama a `supabase.auth.updateUser({ password })`, llama a la función `marcar_password_cambiada()` (pone `USUARIOS.requiere_cambio_password = false` y `fecha_actualizacion` solo en la fila del propio usuario; ver [migración](../supabase/migrations/20261124000000_marcar_password_cambiada.sql)), y recarga el perfil. `ProtectedRoute` se vuelve a renderizar y muestra el contenido normal.
 
 ## Recuperación de contraseña ("Olvidé mi contraseña")
 
@@ -127,7 +127,7 @@ sequenceDiagram
   F->>SA: verifyOtp({ token_hash, type: 'recovery' })
   SA-->>F: sesión temporal
   F->>SA: updateUser({ password })
-  F->>SA: USUARIOS.update(requiere_cambio_password = false)
+  F->>SA: rpc marcar_password_cambiada()
   F->>SA: signOut()
   F-->>U: "Contraseña restablecida"
 ```

@@ -241,14 +241,12 @@ const loadProfile = useCallback(
       }
 
 
-      const { error: profileUpdateError } = await supabase
-        .from("USUARIOS")
-        .update({
-          requiere_cambio_password: false,
-          fecha_actualizacion: new Date().toISOString(),
-        })
-        .eq("auth_user_id", session.user.id)
-        .select("*")
+      // Se hace con una función de la base (solo toca la fila del propio usuario):
+      // un update directo con RLS puede afectar 0 filas sin dar error y la app
+      // volvería a exigir el cambio de contraseña en cada ingreso.
+      const { error: profileUpdateError } = await supabase.rpc(
+        "marcar_password_cambiada",
+      );
 
       if (profileUpdateError) {
         return {

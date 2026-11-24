@@ -16,6 +16,7 @@ supabase/
         ├── index.ts
         ├── log.service.ts
         ├── README.md
+        ├── reconcile.service.ts
         ├── sync.service.ts
         ├── types.ts
         ├── utils.ts
@@ -39,6 +40,12 @@ Opcionales:
 - `GRAPH_TIMEOUT_MS`
 - `AUTH_MINIMUM_PASSWORD_LENGTH`
 - `AUTH_PASSWORD_REQUIREMENTS`
+- `SHAREPOINT_FIELD_MAP`: JSON con el nombre interno de cada columna de la lista, p. ej. `{"cedula":"Empleado","nombres":"Nombredelempleado","primer_apellido":"","segundo_apellido":"","telefono":"Celulardelcontacto","email":"Emaildelcontacto","estado_contrato":"Descripcionestado"}`. Claves: `cedula`, `nombres`, `primer_apellido`, `segundo_apellido`, `telefono`, `email`, `estado_contrato`; por defecto cada una se busca con su mismo nombre. `primer_apellido`, `segundo_apellido` y `telefono` pueden ser `""` (la lista no tiene esa columna). Sin columnas de apellidos, `nombres` se toma como nombre completo y a las personas existentes no se les cambian nombres ni apellidos.
+- `SYNC_STEP_BUDGET_SECONDS` (default `100`), `SYNC_MAX_TOTAL_MINUTES` (default `240`), `SYNC_LOCK_SECONDS` (default `600`): ver [Pasada completa encadenada](#pasada-completa-encadenada).
+- `RECONCILE_MAX_DISABLE_PERCENT` (default `35`): tope de empleados que la conciliación de ausentes puede inactivar por ejecución. Ver [docs/supabase/sincronizacion-you.md](../../../docs/supabase/sincronizacion-you.md#conciliación-de-ausentes).
+
+- `RECONCILE_NOTIFY_TO` (default `dpalacios@estudiodemoda.com.co`): correos, separados por coma, que reciben el reporte de los registros que la conciliación sacó de la lista (cédula, nombre, correo y acción). Solo se envía si hubo empleados no encontrados en YOU; en `dryRun` llega marcado como `[SIMULACIÓN]`.
+- `RECONCILE_NOTIFY_FROM` (default el mismo correo): buzón desde el que se envía, vía Microsoft Graph `/users/{buzon}/sendMail`. El app registration de `MS_CLIENT_ID` necesita el permiso de aplicación **Mail.Send** con consentimiento de administrador. Si el envío falla, queda en `LOG` con `fase = NOTIFICACION_CONCILIACION` y la sincronización continúa.
 
 ## Comportamiento importante
 
@@ -260,15 +267,18 @@ Probar primero con `dryRun`:
 - Cambia el body a `{"dryRun": true}` antes de pasar a ejecucion real.
 - Para ejecuciones por lotes, envia tambien `limit`, por ejemplo `{"dryRun": true, "limit": 25}`.
 
-## Cursor
+## Pasada completa encadenada
 
-La funcion usa la tabla existente `public.migration_cursor` como cursor operativo:
+Una Edge Function se corta a los 150 s (plan gratuito) o 400 s (pago) y ese límite no se puede subir. Por eso, cuando la petición **no** trae `email`, `cedula`, `sharePointItemId`, `limit` ni `offset`, la función responde `202` con un `runId` y recorre **toda** la lista en segundo plano, encadenándose a sí misma (ver `chain.ts`):
 
-- Lee `next_offset` cuando no envias `offset`.
-- Si el batch termina y aun hay mas registros, guarda el siguiente valor.
-- Si llega al final, guarda `0` para reiniciar el siguiente ciclo.
-- Un `dryRun` no modifica el cursor.
-- Una ejecucion manual con `offset` explicito tampoco modifica el cursor persistido.
+1. Cada invocación lee la lista completa de SharePoint (todas las páginas de `@odata.nextLink`, con reintentos ante 429/5xx; si una página falla definitivamente se aborta, nunca se usa una lista parcial). Se valida que no haya ids repetidos y se ordena por id numérico.
+2. Procesa desde el último id hecho durante `SYNC_STEP_BUDGET_SECONDS` (default `100`), escribe `SINCRONIZACION_LOTE` en `LOG` con avance y acumulado, y se auto-invoca con `MIGRATION_SECRET`.
+3. Al terminar la lista corre la conciliación en su propia invocación y escribe `SINCRONIZACION_FINALIZADA` con el resumen total.
+4. Un paso que falla se reintenta 3 veces; si sigue fallando, o si la cadena supera `SYNC_MAX_TOTAL_MINUTES` (default `240`), escribe `SINCRONIZACION_FALLIDA`.
+
+`public.migration_cursor` se usa como candado: `updated_at` es el latido de la pasada en curso y `next_offset` cuántos registros lleva. Solo corre una pasada a la vez; otra petición recibe `409` (`SYNC_IN_PROGRESS`) hasta que pasen `SYNC_LOCK_SECONDS` (default `600`) sin latido.
+
+Las ejecuciones puntuales (`email`, `cedula`, `sharePointItemId`, `limit`/`offset`) siguen siendo síncronas, responden `200` con el resumen y no tocan el candado.
 
 Supabase Cron desde dashboard:
 

@@ -57,7 +57,7 @@ El cliente usa la clave pública, así que **todas** las operaciones quedan suje
 | Tabla | Operación | Dónde |
 | --- | --- | --- |
 | `USUARIOS` (+ `PERSONAS`) | `select` por `auth_user_id` | `AuthProvider.loadProfile` |
-| `USUARIOS` | `update requiere_cambio_password, fecha_actualizacion` | `changePassword`, `restablecerPasswordRequest` |
+| `USUARIOS` | `rpc marcar_password_cambiada()` (pone `requiere_cambio_password = false` en la fila propia) | `changePassword`, `restablecerPasswordRequest` |
 | `USUARIOS_ROLES` (+ `ROLES`) | `select` roles activos | `AuthProvider.loadProfile` |
 | `PERSONAS` | `select` por `numero_documento` | [Otp.tsx](../src/components/Otp/Otp.tsx) |
 | `USUARIOS_ROLES` (+ `ROLES`, `USUARIOS`, `PERSONAS`) | `select` para exportar | `fetchPersonasByRol` |

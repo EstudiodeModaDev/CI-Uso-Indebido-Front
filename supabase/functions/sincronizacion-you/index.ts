@@ -1,10 +1,6 @@
-import { createClient } from "npm:@supabase/supabase-js@2";
-import { AuthService } from "./auth.service.ts";
+import { parseChainState, runStepInBackground, startChain } from "./chain.ts";
 import { loadConfig } from "./config.ts";
-import { DatabaseService } from "./database.service.ts";
-import { GraphService } from "./graph.service.ts";
-import { LogService } from "./log.service.ts";
-import { SyncService } from "./sync.service.ts";
+import { createAdminClient, createSyncService } from "./sync-factory.ts";
 import {
   AppError,
   AuthorizationError,
@@ -23,6 +19,15 @@ function authorize(request: Request, expectedSecret: string): void {
   }
 }
 
+async function readChainStep(request: Request): Promise<unknown> {
+  try {
+    const raw = await request.clone().json();
+    return raw && typeof raw === "object" && "chainStep" in raw ? (raw as { chainStep: unknown }).chainStep : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 Deno.serve(async (request: Request) => {
   if (request.method === "OPTIONS") {
     return buildEmptyResponse();
@@ -36,6 +41,14 @@ Deno.serve(async (request: Request) => {
     const config = loadConfig();
     authorize(request, config.migrationSecret);
 
+    // Paso intermedio de una pasada completa (auto-invocación de chain.ts).
+    const chainStep = await readChainStep(request);
+    if (chainStep !== undefined) {
+      const state = parseChainState(chainStep);
+      runStepInBackground(config, createAdminClient(config), state);
+      return buildJsonResponse({ success: true, runId: state.runId, step: state.step }, 202);
+    }
+
     const body = await parseRequestBody(request);
     const roleId = body.roleId ?? config.defaultRoleId;
 
@@ -43,19 +56,37 @@ Deno.serve(async (request: Request) => {
       throw new RequestValidationError("roleId debe ser un entero positivo");
     }
 
-    const supabase = createClient(config.supabaseUrl, config.supabaseServiceRoleKey, {
-      auth: {
-        autoRefreshToken: false,
-        persistSession: false,
-      },
-    });
+    const isFullPass = !body.email && !body.cedula && !body.sharePointItemId &&
+      body.limit === null && body.offset === null;
 
-    const databaseService = new DatabaseService(supabase);
-    const logService = new LogService(databaseService);
-    const authService = new AuthService(supabase, config);
-    const graphService = new GraphService(config);
-    const syncService = new SyncService(graphService, authService, databaseService, logService);
+    // Pasada completa: se encadena en segundo plano hasta recorrer toda la lista.
+    if (isFullPass) {
+      const result = await startChain(config, createAdminClient(config), {
+        source: "sincronizacion-you",
+        dryRun: body.dryRun,
+        roleId,
+        reconcileMissing: body.reconcileMissing,
+        reconcileMaxDisablePercent: body.reconcileMaxDisablePercent,
+      });
+      if (!result.started) {
+        return buildJsonResponse(
+          {
+            success: false,
+            error: "Ya hay una sincronizacion en curso o termino hace muy poco.",
+            code: "SYNC_IN_PROGRESS",
+            lockSeconds: result.lockSeconds,
+          },
+          409,
+        );
+      }
+      return buildJsonResponse(
+        { success: true, message: "Sincronizacion iniciada", runId: result.runId, startedAt: result.startedAt },
+        202,
+      );
+    }
 
+    // Ejecución puntual (email, cédula, item o limit/offset manual): síncrona como antes.
+    const syncService = createSyncService(config);
     const startedAt = new Date().toISOString();
     const response = await syncService.run({
       dryRun: body.dryRun,

@@ -33,6 +33,8 @@ export async function parseRequestBody(request: Request): Promise<SyncRequestBod
       limit: null,
       offset: null,
       roleId: null,
+      reconcileMissing: null,
+      reconcileMaxDisablePercent: null,
     };
   }
 
@@ -51,6 +53,8 @@ export async function parseRequestBody(request: Request): Promise<SyncRequestBod
       limit: null,
       offset: null,
       roleId: null,
+      reconcileMissing: null,
+      reconcileMaxDisablePercent: null,
     };
   }
 
@@ -80,6 +84,22 @@ export async function parseRequestBody(request: Request): Promise<SyncRequestBod
     throw new RequestValidationError("sharePointItemId no puede estar vacio");
   }
 
+  const reconcileMissing = body.reconcileMissing ?? null;
+  if (reconcileMissing !== null && typeof reconcileMissing !== "boolean") {
+    throw new RequestValidationError("reconcileMissing debe ser boolean");
+  }
+
+  const reconcileMaxDisablePercent = body.reconcileMaxDisablePercent ?? null;
+  if (
+    reconcileMaxDisablePercent !== null &&
+    (typeof reconcileMaxDisablePercent !== "number" ||
+      !Number.isFinite(reconcileMaxDisablePercent) ||
+      reconcileMaxDisablePercent <= 0 ||
+      reconcileMaxDisablePercent > 100)
+  ) {
+    throw new RequestValidationError("reconcileMaxDisablePercent debe ser un numero entre 0 y 100");
+  }
+
   return {
     dryRun,
     email,
@@ -88,6 +108,8 @@ export async function parseRequestBody(request: Request): Promise<SyncRequestBod
     limit: parsePositiveInteger(body.limit, "limit"),
     offset: parseNonNegativeInteger(body.offset, "offset"),
     roleId: parsePositiveInteger(body.roleId, "roleId"),
+    reconcileMissing,
+    reconcileMaxDisablePercent,
   };
 }
 

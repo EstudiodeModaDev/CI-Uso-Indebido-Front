@@ -39,6 +39,8 @@ Todos los campos son opcionales; un body vacío equivale a `{ "dryRun": false }`
 | `cedula` | `string` | Procesar solo el registro con esa cédula (dentro del lote) |
 | `sharePointItemId` | `string` | Procesar un único elemento de la lista por su id |
 | `roleId` | entero > 0 | Rol a asignar; por defecto `DEFAULT_ROLE_ID` |
+| `reconcileMissing` | `boolean` | Conciliación de ausentes (ver abajo). Sin enviar: corre sola al terminar de recorrer la lista. `true`: se fuerza en esta ejecución. `false`: se omite |
+| `reconcileMaxDisablePercent` | número (0, 100] | Sobrescribe `RECONCILE_MAX_DISABLE_PERCENT` solo en esta ejecución |
 
 > `email` y `cedula` filtran **dentro del lote leído** (`offset`/`limit`), no en toda la lista. Para un registro concreto, usa `sharePointItemId`.
 
@@ -79,10 +81,26 @@ Detalles:
 
 - **Alta (`created`):** antes de crear, se verifica que la cédula cumpla la política de contraseña (`AUTH_MINIMUM_PASSWORD_LENGTH`, `AUTH_PASSWORD_REQUIREMENTS`). Crea el usuario de Auth con `user_metadata` (`nombres`, `apellidos`, `numero_documento`, `origen: "SHAREPOINT_YOU"`, `estado`, `requiere_cambio_password: true`), `PERSONAS` con `tipo_documento = "CC"`, `USUARIOS` con `requiere_cambio_password = true` y la asignación de rol. Si un paso falla, la **compensación** borra lo creado en orden inverso (`USUARIOS` → `PERSONAS` → Auth).
 - **Baja (`disabled`):** banea el usuario de Auth por `876000h` (~100 años), marca `deshabilitado_por: "SINCRONIZACION_YOU"` en los metadatos y pone `INACTIVO` en `PERSONAS`, `USUARIOS` y la asignación del rol indicado. Un registro inactivo que no existe en Supabase se omite (`skipped`).
-- **Actualización:** compara `nombres`, `apellidos`, `correo`, `telefono` y `estado` en `PERSONAS`; `correo`, `estado` y `requiere_cambio_password` en `USUARIOS`; correo y metadatos en Auth. Solo escribe lo que cambió.
+- **Actualización:** compara `nombres`, `apellidos`, `correo`, `telefono` y `estado` en `PERSONAS`; `correo` y `estado` en `USUARIOS`; correo y metadatos en Auth. Solo escribe lo que cambió. No toca `requiere_cambio_password` (ni en `USUARIOS` ni en los metadatos de Auth): ese valor solo se pone en `true` al crear o reparar el usuario.
 - **Reparación (`repaired`):** si falta alguna pieza (usuario de Auth, `PERSONAS` o `USUARIOS`) pero el resto existe, la crea y la enlaza.
 
-> **Atención:** en la actualización, si `USUARIOS.requiere_cambio_password` no es `true`, la función lo vuelve a poner en `true`. Un empleado activo que ya cambió su contraseña tendrá que cambiarla otra vez después de cada sincronización.
+> **Historial:** hasta noviembre de 2026 la actualización volvía a poner `requiere_cambio_password = true` en cada ejecución, de modo que un empleado que ya había cambiado su contraseña quedaba marcado otra vez como pendiente. Los usuarios marcados así antes de la corrección conservan el `true` hasta que se limpie el dato.
+
+## Conciliación de ausentes
+
+En YOU las personas retiradas **se eliminan** de la lista, así que nunca llegan como registro inactivo. Para darlas de baja, la función compara la lista completa contra la base ([reconcile.service.ts](../../supabase/functions/sincronizacion-you/reconcile.service.ts)):
+
+1. **Cuándo:** al terminar el lote que llega al final de la lista (`hasMore = false`), sin filtros `sharePointItemId`, `email` ni `cedula`. Es decir, una vez por vuelta completa del cursor. Se puede forzar u omitir con `reconcileMissing`.
+2. **Lee la lista YOU completa.** Si Graph falla o la lista llega vacía, no se inactiva a nadie.
+3. **Candidatos:** usuarios con el rol de la sincronización (`roleId`) `ACTIVO` en `USUARIOS_ROLES`.
+4. **Ausente:** su cédula (`PERSONAS.numero_documento`) no está en YOU **y** tampoco su correo (`USUARIOS.correo` o `PERSONAS.correo`). Sin cédula ni correo para comparar → se omite (`skipped`).
+5. **Freno de seguridad:** si los ausentes superan `RECONCILE_MAX_DISABLE_PERCENT` (por defecto 35 %) de los candidatos, se aborta sin tocar nada y se registra el motivo. Suele indicar una lectura incompleta o un cambio en la lista, no bajas reales. Para una limpieza grande intencional: primero `dryRun`, luego `reconcileMaxDisablePercent` en esa ejecución.
+6. **Baja:**
+   - Si tiene **otro rol activo** (`TIENDA`, `CONTROL_INTERNO`, `SOCIO`…): solo se inactiva el rol de la sincronización; conserva su cuenta (`roleDisabled`).
+   - Si no: ban en Auth (`deshabilitado_por: "SINCRONIZACION_YOU_AUSENTE"`) e `INACTIVO` en `PERSONAS`, `USUARIOS` y `USUARIOS_ROLES` (`disabled`).
+7. Si la persona vuelve a aparecer activa en YOU, el flujo normal la reactiva.
+
+Cada baja se registra en `LOG` (`USUARIO_DESHABILITADO` o `ROL_ACTUALIZADO`, con `mensaje.fase = "CONCILIACION"`) y el resumen va en `SINCRONIZACION_FINALIZADA` y en `reconciliation` de la respuesta. Respeta `dryRun`.
 
 ## Cursor
 
@@ -105,6 +123,11 @@ Detalles:
     "sharePointRecords": null, "processed": 200, "created": 10, "updated": 15, "disabled": 3,
     "reactivated": 2, "repaired": 1, "unchanged": 160, "skipped": 5, "errors": 4
   },
+  "reconciliation": {
+    "executed": false, "reason": "Se ejecuta al terminar de recorrer la lista YOU",
+    "sharePointRecords": 0, "activeUsersWithRole": 0, "missing": 0,
+    "disabled": 0, "roleDisabled": 0, "skipped": 0, "errors": 0
+  },
   "partialErrors": true,
   "errors": [{ "sourceId": "25", "numeroDocumento": "123", "email": "x@y.com", "message": "…" }]
 }
@@ -112,6 +135,7 @@ Detalles:
 
 - `sharePointRecords` es `null` cuando el lote se cortó antes del final de la lista (no se conoce el total).
 - `errors` devuelve como máximo 200 elementos.
+- `reconciliation.executed` es `false` cuando no tocaba, se omitió, falló (`errors: 1`) o se abortó por el freno de seguridad; `reason` dice cuál.
 
 Errores generales (`success: false`, con `code`):
 
@@ -140,6 +164,7 @@ Se escribe una fila al inicio (`SINCRONIZACION_INICIADA`), una por cada registro
 | `GRAPH_TIMEOUT_MS` | No | `15000` |
 | `AUTH_MINIMUM_PASSWORD_LENGTH` | No | `6` |
 | `AUTH_PASSWORD_REQUIREMENTS` | No | `""` (`letters_digits`, `lower_upper_letters_digits`, `lower_upper_letters_digits_symbols`) |
+| `RECONCILE_MAX_DISABLE_PERCENT` | No | `35` (máximo % de empleados que la conciliación puede inactivar en una ejecución) |
 
 La App Registration de Entra ID necesita el permiso de aplicación `Sites.Read.All` (o `Sites.Selected` sobre el sitio) con consentimiento de administrador.
 
@@ -157,6 +182,14 @@ curl -X POST 'https://<PROJECT_REF>.supabase.co/functions/v1/sincronizacion-you'
   -H 'Content-Type: application/json' \
   -H 'x-migration-secret: <MIGRATION_SECRET>' \
   -d '{"sharePointItemId": "25"}'
+
+# Ver a quién inactivaría la conciliación, sin escribir nada
+curl -X POST 'https://<PROJECT_REF>.supabase.co/functions/v1/sincronizacion-you' \
+  -H 'Content-Type: application/json' \
+  -H 'Authorization: Bearer <MIGRATION_SECRET>' \
+  -d '{"dryRun": true, "sharePointItemId": "25", "reconcileMissing": true}'
 ```
+
+> En el último ejemplo, `sharePointItemId` limita el lote a un registro para que la ejecución sea rápida; la conciliación igual lee la lista completa. El detalle de cada ausente queda en `LOG` con `resultado = 'SIMULADO'` y `mensaje` con `"fase":"CONCILIACION"`.
 
 Más ejemplos y la programación con `pg_cron` están en el [README de la función](../../supabase/functions/sincronizacion-you/README.md).

@@ -1,14 +1,21 @@
 import type { User } from "npm:@supabase/supabase-js@2";
 import type { AuthService } from "./auth.service.ts";
 import type { DatabaseService } from "./database.service.ts";
+import { compareItemIds } from "./graph.service.ts";
 import type { GraphService } from "./graph.service.ts";
 import type { LogService } from "./log.service.ts";
+import { emptyReconciliation } from "./reconcile.service.ts";
+import type { ReconcileService } from "./reconcile.service.ts";
 import type {
   LocatedIdentity,
   NormalizedSharePointRecord,
+  PassStepResult,
   PersonaRow,
+  RemovedUserDetail,
   ProcessRecordResult,
   ProcessingIssue,
+  ReconciliationResult,
+  SyncChainState,
   SyncSummary,
   SyncResponseBody,
   SyncRunOptions,
@@ -18,6 +25,7 @@ import { CompensationError } from "./types.ts";
 import {
   areSameEmail,
   areSameNullable,
+  getSharePointFieldMap,
   isValidEmail,
   maskDocument,
   normalizePublicStatus,
@@ -46,6 +54,14 @@ interface RepairContext {
   createdUsuarioId: number | null;
 }
 
+/** La lista no tiene la estructura esperada: no tiene sentido reintentar. */
+export class StructureError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "StructureError";
+  }
+}
+
 export class SyncService {
   private readonly maxReturnedErrors = 200;
   private readonly defaultBatchSize = 200;
@@ -55,6 +71,8 @@ export class SyncService {
     private readonly authService: AuthService,
     private readonly databaseService: DatabaseService,
     private readonly logService: LogService,
+    private readonly reconcileService: ReconcileService,
+    private readonly defaultMaxDisablePercent: number,
   ) {}
 
   async run(options: SyncRunOptions): Promise<SyncResponseBody> {
@@ -110,64 +128,10 @@ export class SyncService {
     const duplicateConflicts = this.detectSharePointDuplicateConflicts(normalizedRecords);
 
     for (const record of normalizedRecords) {
-      summary.processed += 1;
-      const duplicateConflict = duplicateConflicts.get(record.sourceId);
-      if (duplicateConflict) {
-        summary.errors += 1;
-        errors.push({
-          sourceId: record.sourceId,
-          numeroDocumento: record.cedula,
-          email: record.email,
-          message: duplicateConflict,
-        });
-
-        await this.logService.writeLog({
-          usuario: null,
-          accion: "ERROR_VALIDACION",
-          entidad: "SHAREPOINT",
-          resultado: "ERROR",
-          mensaje: {
-            sourceId: record.sourceId,
-            numeroDocumento: record.cedula,
-            email: record.email,
-            message: duplicateConflict,
-          },
-        });
-        continue;
-      }
-
-      const result = await this.processRecord(record, options);
-      if (result.issue) {
-        errors.push(result.issue);
-      }
-
-      switch (result.kind) {
-        case "created":
-          summary.created += 1;
-          break;
-        case "updated":
-          summary.updated += 1;
-          break;
-        case "disabled":
-          summary.disabled += 1;
-          break;
-        case "reactivated":
-          summary.reactivated += 1;
-          break;
-        case "repaired":
-          summary.repaired += 1;
-          break;
-        case "unchanged":
-          summary.unchanged += 1;
-          break;
-        case "skipped":
-          summary.skipped += 1;
-          break;
-        case "error":
-          summary.errors += 1;
-          break;
-      }
+      await this.processOne(record, duplicateConflicts, options, summary, errors);
     }
+
+    const reconciliation = await this.reconcileIfDue(options, graphBatch.hasMore);
 
     const finishedAt = nowIso();
     const response: SyncResponseBody = {
@@ -192,7 +156,8 @@ export class SyncService {
         batchSize,
       },
       summary,
-      partialErrors: summary.errors > 0,
+      reconciliation,
+      partialErrors: summary.errors > 0 || reconciliation.errors > 0,
       errors: errors.slice(0, this.maxReturnedErrors),
     };
 
@@ -200,29 +165,240 @@ export class SyncService {
       usuario: null,
       accion: "SINCRONIZACION_FINALIZADA",
       entidad: "SINCRONIZACION_YOU",
-      resultado: options.dryRun ? "SIMULADO" : summary.errors > 0 ? "ERROR" : "EXITOSO",
+      resultado: options.dryRun ? "SIMULADO" : response.partialErrors ? "ERROR" : "EXITOSO",
       mensaje: {
         summary,
+        reconciliation,
         partialErrors: response.partialErrors,
         cursor: response.cursor,
       },
     });
 
-    if (!options.dryRun && options.filters.sharePointItemId === null && options.filters.offset === null) {
-      await this.logService.setCursorOffset(response.cursor.nextOffset);
+    return response;
+  }
+
+  /**
+   * Un paso de la pasada completa encadenada: lee TODA la lista (ordenada por id),
+   * retoma después de state.afterItemId y procesa hasta deadlineMs. Siempre procesa
+   * al menos un registro para garantizar avance. Acumula en state.summary.
+   */
+  async processPass(state: SyncChainState, deadlineMs: number, maxRecords = Number.POSITIVE_INFINITY): Promise<PassStepResult> {
+    const items = await this.graphService.fetchAllItems();
+    const records = items.map((item) => normalizeSharePointRecord(item));
+
+    // Si NINGUNA fila trae cédula, la lista no tiene la estructura esperada (otra
+    // lista u otros nombres internos de columna): se detiene sin tocar a nadie y se
+    // informan los nombres de columna disponibles (solo nombres, no valores).
+    if (records.length > 0 && !records.some((record) => record.cedula)) {
+      const columnas = new Set<string>();
+      for (const item of items.slice(0, 20)) {
+        for (const key of Object.keys(item.fields)) {
+          if (!key.startsWith("@odata") && !key.startsWith("_")) {
+            columnas.add(key);
+          }
+        }
+      }
+      throw new StructureError(
+        `Ninguna de las ${records.length} filas trae la columna de cedula ('${getSharePointFieldMap().cedula}'). ` +
+          `Mapeo en uso (SHAREPOINT_FIELD_MAP): ${JSON.stringify(getSharePointFieldMap())}. ` +
+          `Columnas encontradas: ${[...columnas].sort().join(", ")}`,
+      );
     }
 
-    return response;
+    // Duplicados se detectan sobre la lista completa, no solo sobre un lote.
+    const duplicateConflicts = this.detectSharePointDuplicateConflicts(records);
+
+    const afterItemId = state.afterItemId;
+    const firstPending = afterItemId === null
+      ? 0
+      : records.findIndex((record) => compareItemIds(record.sourceId, afterItemId) > 0);
+    const startIndex = firstPending === -1 ? records.length : firstPending;
+
+    const options: SyncRunOptions = {
+      dryRun: state.dryRun,
+      filters: {
+        dryRun: state.dryRun,
+        email: null,
+        cedula: null,
+        sharePointItemId: null,
+        limit: null,
+        offset: null,
+        roleId: state.roleId,
+        reconcileMissing: state.reconcileMissing,
+        reconcileMaxDisablePercent: state.reconcileMaxDisablePercent,
+      },
+      startedAt: state.chainStartedAt,
+      roleId: state.roleId,
+    };
+
+    let index = startIndex;
+    let lastItemId = afterItemId;
+    while (index < records.length) {
+      if (index > startIndex && (Date.now() >= deadlineMs || index - startIndex >= maxRecords)) {
+        break;
+      }
+      const record = records[index];
+      await this.processOne(record, duplicateConflicts, options, state.summary, state.errorSamples);
+      lastItemId = record.sourceId;
+      index += 1;
+    }
+
+    state.summary.sharePointRecords = records.length;
+    if (state.errorSamples.length > this.maxReturnedErrors) {
+      state.errorSamples.splice(this.maxReturnedErrors);
+    }
+
+    return {
+      done: index >= records.length,
+      lastItemId,
+      total: records.length,
+      position: index,
+      processedThisStep: index - startIndex,
+    };
+  }
+
+  /** Conciliación de ausentes al final de una pasada completa. */
+  async reconcilePass(
+    state: SyncChainState,
+  ): Promise<{ result: ReconciliationResult; details: RemovedUserDetail[] }> {
+    return await this.reconcileService.runWithDetails({
+      dryRun: state.dryRun,
+      roleId: state.roleId,
+      maxDisablePercent: state.reconcileMaxDisablePercent ?? this.defaultMaxDisablePercent,
+    });
+  }
+
+  private async processOne(
+    record: NormalizedSharePointRecord,
+    duplicateConflicts: Map<string, string>,
+    options: SyncRunOptions,
+    summary: SyncSummary,
+    errors: ProcessingIssue[],
+  ): Promise<void> {
+    summary.processed += 1;
+    const duplicateConflict = duplicateConflicts.get(record.sourceId);
+    if (duplicateConflict) {
+      summary.errors += 1;
+      errors.push({
+        sourceId: record.sourceId,
+        numeroDocumento: record.cedula,
+        email: record.email,
+        message: duplicateConflict,
+      });
+
+      await this.logService.writeLog({
+        usuario: null,
+        accion: "ERROR_VALIDACION",
+        entidad: "SHAREPOINT",
+        resultado: "ERROR",
+        mensaje: {
+          sourceId: record.sourceId,
+          numeroDocumento: record.cedula,
+          email: record.email,
+          message: duplicateConflict,
+        },
+      });
+      return;
+    }
+
+    let result: ProcessRecordResult;
+    try {
+      result = await this.processRecord(record, options);
+    } catch (error) {
+      // Un registro que revienta no debe trabar la pasada completa.
+      const issue: ProcessingIssue = {
+        sourceId: record.sourceId,
+        numeroDocumento: record.cedula,
+        email: record.email,
+        message: sanitizeErrorMessage(error),
+      };
+      await this.logService.writeLog({
+        usuario: null,
+        accion: "ERROR_BASE_DATOS",
+        entidad: "SINCRONIZACION_YOU",
+        resultado: "ERROR",
+        mensaje: { ...issue },
+      });
+      result = { kind: "error", issue };
+    }
+
+    if (result.issue) {
+      errors.push(result.issue);
+    }
+
+    switch (result.kind) {
+      case "created":
+        summary.created += 1;
+        break;
+      case "updated":
+        summary.updated += 1;
+        break;
+      case "disabled":
+        summary.disabled += 1;
+        break;
+      case "reactivated":
+        summary.reactivated += 1;
+        break;
+      case "repaired":
+        summary.repaired += 1;
+        break;
+      case "unchanged":
+        summary.unchanged += 1;
+        break;
+      case "skipped":
+        summary.skipped += 1;
+        break;
+      case "error":
+        summary.errors += 1;
+        break;
+    }
+  }
+
+  /*
+   * Por defecto la conciliación corre cuando el lote actual llega al final de
+   * la lista (una vuelta completa del cursor) y no hay filtros por registro.
+   * reconcileMissing en el body la fuerza (true) o la omite (false).
+   * Nunca lanza: un fallo aquí no tumba la sincronización del lote.
+   */
+  private async reconcileIfDue(options: SyncRunOptions, hasMore: boolean): Promise<ReconciliationResult> {
+    const filters = options.filters;
+    const isEndOfFullPass = !hasMore && !filters.sharePointItemId && !filters.email && !filters.cedula;
+    const shouldRun = filters.reconcileMissing ?? isEndOfFullPass;
+
+    if (!shouldRun) {
+      return emptyReconciliation(
+        filters.reconcileMissing === false
+          ? "Omitida por reconcileMissing = false"
+          : "Se ejecuta al terminar de recorrer la lista YOU",
+      );
+    }
+
+    try {
+      return await this.reconcileService.run({
+        dryRun: options.dryRun,
+        roleId: options.roleId,
+        maxDisablePercent: filters.reconcileMaxDisablePercent ?? this.defaultMaxDisablePercent,
+      });
+    } catch (error) {
+      const message = sanitizeErrorMessage(error);
+      await this.logService.writeLog({
+        usuario: null,
+        accion: "ERROR_SHAREPOINT",
+        entidad: "SINCRONIZACION_YOU",
+        resultado: "ERROR",
+        mensaje: { fase: "CONCILIACION", message },
+      });
+      return { ...emptyReconciliation(`Error en la conciliación: ${message}`), errors: 1 };
+    }
   }
 
   private async resolveOffset(options: SyncRunOptions): Promise<number> {
     if (options.filters.sharePointItemId) {
       return 0;
     }
-    if (options.filters.offset !== null) {
-      return options.filters.offset;
-    }
-    return await this.logService.getLastCursorOffset() ?? 0;
+    // El cursor persistido ya no se usa aquí: una pasada completa la hace la
+    // cadena (chain.ts). run() solo atiende ejecuciones puntuales/manuales.
+    return options.filters.offset ?? 0;
   }
 
   private matchesFilters(
@@ -917,11 +1093,16 @@ export class SyncService {
   }
 
   private computeActiveChangeSet(
-    record: NormalizedSharePointRecord,
+    incoming: NormalizedSharePointRecord,
     persona: PersonaRow | null,
     usuario: UsuarioRow | null,
     authUser: User | null,
   ): ChangeSet {
+    // Si la lista solo trae el nombre completo (sin apellidos separados), a quien ya
+    // existe se le conservan nombres/apellidos: no se pueden partir de forma fiable.
+    const record: NormalizedSharePointRecord = incoming.fullNameOnly && persona
+      ? { ...incoming, nombres: persona.nombres, apellidos: persona.apellidos }
+      : incoming;
     const personaPayload: Record<string, unknown> = {};
     const usuarioPayload: Record<string, unknown> = {};
     const changedFields: string[] = [];
@@ -958,10 +1139,8 @@ export class SyncService {
       usuarioPayload.estado = "ACTIVO";
       changedFields.push("USUARIOS.estado");
     }
-    if (usuario && usuario.requiere_cambio_password !== true) {
-      usuarioPayload.requiere_cambio_password = true;
-      changedFields.push("USUARIOS.requiere_cambio_password");
-    }
+    // requiere_cambio_password solo se pone en true al crear o reparar el usuario.
+    // Aquí no se toca: si el empleado ya cambió su contraseña, debe quedar en false.
     if (usuario && Object.keys(usuarioPayload).length > 0) {
       usuarioPayload.fecha_actualizacion = nowIso();
     }
@@ -982,10 +1161,6 @@ export class SyncService {
       const authNumeroDocumento = this.authService.getUserMetadataValue(authUser, "numero_documento");
       const authOrigen = this.authService.getUserMetadataValue(authUser, "origen");
       const authEstado = this.authService.getUserMetadataValue(authUser, "estado");
-      const authRequiresPasswordChange = this.authService.getUserMetadataValue(
-        authUser,
-        "requiere_cambio_password",
-      );
       const authDisabledBy = this.authService.getUserMetadataValue(authUser, "deshabilitado_por");
 
       const metadataChanged =
@@ -994,7 +1169,6 @@ export class SyncService {
         !areSameNullable(authNumeroDocumento, desiredMetadata.numero_documento) ||
         !areSameNullable(authOrigen, desiredMetadata.origen) ||
         !areSameNullable(authEstado, desiredMetadata.estado) ||
-        authRequiresPasswordChange !== true ||
         authDisabledBy !== null;
 
       if (metadataChanged) {

@@ -1,10 +1,19 @@
 import type {
+  ManagedUserRow,
   PersonaRow,
   UsuarioRolRow,
   UsuarioRow,
 } from "./types.ts";
 import { DatabaseError } from "./types.ts";
 import type { SupabaseClient } from "npm:@supabase/supabase-js@2";
+
+// PostgREST devuelve un embed como objeto o arreglo según la relación.
+function firstOrNull(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value[0] ?? null;
+  }
+  return value ?? null;
+}
 
 export class DatabaseService {
   constructor(private readonly supabase: SupabaseClient) {}
@@ -160,6 +169,106 @@ export class DatabaseService {
       throw new DatabaseError(`No se pudo actualizar USUARIOS_ROLES: ${error.message}`);
     }
     return data as UsuarioRolRow;
+  }
+
+  /**
+   * Asignaciones ACTIVAS de un rol con su usuario y persona. Paginado porque
+   * PostgREST corta en 1000 filas.
+   */
+  async findActiveAssignmentsWithUser(idRol: number): Promise<ManagedUserRow[]> {
+    const pageSize = 1000;
+    const rows: ManagedUserRow[] = [];
+
+    for (let from = 0; ; from += pageSize) {
+      const { data, error } = await this.supabase
+        .from("USUARIOS_ROLES")
+        .select(
+          `
+          id_usuario_rol,
+          USUARIOS!inner (
+            id,
+            correo,
+            estado,
+            auth_user_id,
+            PERSONAS!usuarios_id_persona_fkey (
+              id,
+              numero_documento,
+              nombres,
+              apellidos,
+              correo,
+              estado
+            )
+          )
+        `,
+        )
+        .eq("id_rol", idRol)
+        .eq("estado", "ACTIVO")
+        .order("id_usuario_rol", { ascending: true })
+        .range(from, from + pageSize - 1);
+
+      if (error) {
+        throw new DatabaseError(`No se pudo consultar USUARIOS_ROLES con usuario: ${error.message}`);
+      }
+
+      const page = (data ?? []) as unknown as Array<{
+        id_usuario_rol: number;
+        USUARIOS: unknown;
+      }>;
+
+      for (const row of page) {
+        const usuario = firstOrNull(row.USUARIOS) as
+          | (ManagedUserRow["usuario"] & { PERSONAS: unknown })
+          | null;
+        if (!usuario) {
+          continue;
+        }
+
+        rows.push({
+          idUsuarioRol: row.id_usuario_rol,
+          usuario: {
+            id: usuario.id,
+            correo: usuario.correo,
+            estado: usuario.estado,
+            auth_user_id: usuario.auth_user_id,
+          },
+          persona: firstOrNull(usuario.PERSONAS) as ManagedUserRow["persona"],
+        });
+      }
+
+      if (page.length < pageSize) {
+        return rows;
+      }
+    }
+  }
+
+  /**
+   * De los usuarios dados, los que tienen algún rol ACTIVO distinto al indicado.
+   */
+  async findUserIdsWithOtherActiveRoles(userIds: number[], excludedRoleId: number): Promise<Set<number>> {
+    const result = new Set<number>();
+    const chunkSize = 200;
+
+    for (let i = 0; i < userIds.length; i += chunkSize) {
+      const chunk = userIds.slice(i, i + chunkSize);
+      const { data, error } = await this.supabase
+        .from("USUARIOS_ROLES")
+        .select("id_usuario")
+        .in("id_usuario", chunk)
+        .eq("estado", "ACTIVO")
+        .neq("id_rol", excludedRoleId);
+
+      if (error) {
+        throw new DatabaseError(`No se pudo consultar otros roles de USUARIOS_ROLES: ${error.message}`);
+      }
+
+      for (const row of (data ?? []) as Array<{ id_usuario: number | null }>) {
+        if (row.id_usuario !== null) {
+          result.add(row.id_usuario);
+        }
+      }
+    }
+
+    return result;
   }
 
   async insertLog(payload: Record<string, unknown>): Promise<void> {

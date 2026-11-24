@@ -43,14 +43,13 @@ export async function restablecerPasswordRequest(payload: {
       throw new Error(updateError.message)
     }
 
-    // Si tenia pendiente el cambio obligatorio de contrasena, ya quedo resuelto
-    await supabase
-      .from('USUARIOS')
-      .update({
-        requiere_cambio_password: false,
-        fecha_actualizacion: new Date().toISOString(),
-      })
-      .eq('auth_user_id', data.user.id)
+    // Si tenia pendiente el cambio obligatorio de contrasena, ya quedo resuelto.
+    // La contrasena ya cambio: si esto falla, la persona solo tendra que cambiarla
+    // otra vez al ingresar, por eso no se interrumpe el flujo.
+    const { error: flagError } = await supabase.rpc('marcar_password_cambiada')
+    if (flagError) {
+      console.error('No se pudo marcar el cambio de contrasena:', flagError.message)
+    }
   } finally {
     await supabase.auth.signOut()
   }
