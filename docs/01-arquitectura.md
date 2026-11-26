@@ -44,6 +44,7 @@ uso-indebido-front/
 │   ├── Funcionalidades/       # Lógica de negocio: hooks + services por dominio
 │   │   ├── authentication/
 │   │   ├── code/              # OTP: generar, validar, redimir, historial
+│   │   ├── kpis/              # Tablero de KPIs (hoy con datos de mockup)
 │   │   ├── reportes/
 │   │   ├── stores/
 │   │   ├── usuarios/
@@ -80,9 +81,10 @@ Definidas en [App.tsx](../src/App.tsx). Todas, salvo `/login`, pasan por `Protec
 | `/mi-cuenta` | `MiCuenta` | Cualquier rol **excepto** `TIENDA` | [05](05-mi-cuenta.md) |
 | `/admin/usuarios` | `CargaUsuarios` (lazy) | Requiere rol `CONTROL_INTERNO` | [06](06-admin-carga-usuarios.md) |
 | `/admin/codigos` | `TableroControlInterno` (lazy) | Requiere rol `CONTROL_INTERNO` | [07](07-admin-tablero-codigos.md) |
+| `/admin/kpis` | `TableroKpis` (lazy) | Requiere rol `CONTROL_INTERNO` | [11](11-admin-kpis.md) |
 | `*` | Redirige a `/login` | — | — |
 
-Las dos pantallas de administración se cargan con `React.lazy` para no incluir la librería `xlsx` en el bundle inicial de los usuarios que no la necesitan.
+Las pantallas de administración se cargan con `React.lazy` para no incluir la librería `xlsx` en el bundle inicial de los usuarios que no la necesitan.
 
 ## Variables de entorno
 

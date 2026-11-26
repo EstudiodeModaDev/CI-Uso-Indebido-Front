@@ -17,6 +17,7 @@ import React from 'react'
 // necesitan los administradores que suben el archivo, no el resto de usuarios.
 const CargaUsuarios = lazy(() => import('./components/Admin/CargaUsuarios'))
 const TableroControlInterno = lazy(() => import('./components/Admin/TableroControlInterno'))
+const TableroKpis = lazy(() => import('./components/Admin/TableroKpis'))
 
 interface ProtectedRouteProps {
   children: ReactNode
@@ -128,6 +129,16 @@ function App() {
                 <ProtectedRoute requireRole={ROLE_CONTROL_INTERNO}>
                   <Suspense fallback={null}>
                     <TableroControlInterno />
+                  </Suspense>
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/admin/kpis"
+              element={
+                <ProtectedRoute requireRole={ROLE_CONTROL_INTERNO}>
+                  <Suspense fallback={null}>
+                    <TableroKpis />
                   </Suspense>
                 </ProtectedRoute>
               }

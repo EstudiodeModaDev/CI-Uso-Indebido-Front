@@ -67,6 +67,11 @@ function AuthLayout({ eyebrow, title, description, children, hideBrandPanel = fa
                   Tablero de codigos
                 </Link>
               )}
+              {hasRole(ROLE_CONTROL_INTERNO) && (
+                <Link to="/admin/kpis" className="auth-shell__account-link">
+                  KPIs
+                </Link>
+              )}
               <Link to="/mi-cuenta" className="auth-shell__account-link">
                 Mi cuenta
               </Link>

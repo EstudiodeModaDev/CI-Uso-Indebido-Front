@@ -10,13 +10,13 @@
 | `title` | `string` | Titular del panel de marca |
 | `description` | `string` | Texto descriptivo del panel |
 | `children` | `ReactNode` | Contenido principal |
-| `hideBrandPanel` | `boolean` (opcional) | Oculta el panel lateral; lo usa el tablero de control interno para ganar ancho |
+| `hideBrandPanel` | `boolean` (opcional) | Oculta el panel lateral; lo usan el tablero de control interno y el de KPIs para ganar ancho |
 
 Estructura:
 
 - **Panel de marca** (`aside.auth-shell__panel`): nombre "Compras y descuentos", logo [public/edm-logo.png](../public/edm-logo.png) y los textos recibidos por props.
 - **Barra de cuenta** (solo con sesión): saludo con `person.nombres` (o el correo) y enlaces:
-  - **Cargar usuarios** y **Tablero de códigos**, solo con rol `CONTROL_INTERNO`.
+  - **Cargar usuarios**, **Tablero de códigos** y **KPIs**, solo con rol `CONTROL_INTERNO`.
   - **Mi cuenta**.
   - **Cerrar sesión**.
 
@@ -86,4 +86,5 @@ En [otp.utils.ts](../src/Funcionalidades/code/utils/otp.utils.ts):
 | Función | Salida |
 | --- | --- |
 | `formatFechaHistorial(value)` | `dd mmm aaaa` en `es-CO`, o `—` si es nulo |
+| `formatCop(value)` | Moneda COP sin decimales (0 → `$ 0`); para totales e indicadores |
 | `formatValorCompra(value)` | Moneda COP sin decimales, o `"No canjeado"` si es 0 o vacío |

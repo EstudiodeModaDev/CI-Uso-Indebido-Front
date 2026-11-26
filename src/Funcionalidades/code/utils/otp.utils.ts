@@ -9,12 +9,18 @@ export function formatFechaHistorial(value: string | null) {
   })
 }
 
-export function formatValorCompra(value: number) {
-  if(!value) return "No canjeado"
-
-   return value.toLocaleString('es-CO', {
+// Moneda COP sin decimales. A diferencia de formatValorCompra, 0 se muestra como $ 0
+// (útil para totales e indicadores, donde 0 es un valor válido).
+export function formatCop(value: number) {
+  return value.toLocaleString('es-CO', {
     style: 'currency',
     currency: 'COP',
     maximumFractionDigits: 0,
   })
+}
+
+export function formatValorCompra(value: number) {
+  if(!value) return "No canjeado"
+
+  return formatCop(value)
 }
