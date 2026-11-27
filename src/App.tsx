@@ -6,12 +6,12 @@ import Otp from './components/Otp/Otp'
 import Historial from './components/Historial/Historial'
 import MiCuenta from './components/Cuenta/MiCuenta'
 import CambiarPasswordModal from './components/Cuenta/CambiarPasswordModal'
+import PreguntasFrecuentes from './components/PreguntasFrecuentes/PreguntasFrecuentes'
 import './App.css'
 import { AuthProvider } from './contexts/AuthContext'
 import type { ReactNode } from 'react'
 import { useAuth } from './Funcionalidades/authentication/hooks/useAuthentication'
 import { ROLE_CONTROL_INTERNO, ROLE_TIENDAS } from './models/auth'
-import React from 'react'
 
 // Carga diferida: esta página trae la librería de parseo de Excel (xlsx), que solo
 // necesitan los administradores que suben el archivo, no el resto de usuarios.
@@ -27,10 +27,6 @@ interface ProtectedRouteProps {
 
 function ProtectedRoute({ children, requireRole, blockRole }: ProtectedRouteProps) {
   const { session, loading, hasRole, profile } = useAuth()
-
-  // React.useEffect(() => {
-  //   console.log(session?.access_token)
-  // }, [session])
 
   if (loading) return null // o un spinner
 
@@ -55,11 +51,7 @@ function ProtectedRoute({ children, requireRole, blockRole }: ProtectedRouteProp
 }
 
 function RoleRedirect() {
-  const { hasRole, loading, session} = useAuth()
-
-  React.useEffect(() => {
-    console.log(session?.access_token)
-  }, [session?.access_token])
+  const { hasRole, loading,} = useAuth()
 
 
   if (loading) return <p>Validando permisos</p>
@@ -110,6 +102,7 @@ function App() {
           />
           <Routes>
             <Route path="/login" element={<Login />} /> {/* Todos tienen acceso */}
+            <Route path="/preguntas-frecuentes" element={<PreguntasFrecuentes />} /> {/* Pública, sin sesión */}
             <Route path="/otp" element={<ProtectedRoute requireRole={ROLE_TIENDAS}><Otp /></ProtectedRoute>} />
             <Route path="/historial-codigos" element={<ProtectedRoute blockRole={ROLE_TIENDAS}><Historial /></ProtectedRoute>} />
             <Route path="/mi-cuenta" element={<ProtectedRoute blockRole={ROLE_TIENDAS}><MiCuenta /></ProtectedRoute>} />

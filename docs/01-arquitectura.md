@@ -70,11 +70,12 @@ components/  ──usa──▶  Funcionalidades/<dominio>/hooks  ──usa─�
 
 ## Rutas
 
-Definidas en [App.tsx](../src/App.tsx). Todas, salvo `/login`, pasan por `ProtectedRoute`.
+Definidas en [App.tsx](../src/App.tsx). Todas, salvo `/login` y `/preguntas-frecuentes`, pasan por `ProtectedRoute`.
 
 | Ruta | Componente | Acceso | Módulo |
 | --- | --- | --- | --- |
 | `/login` | `Login` | Público | [02](02-autenticacion-y-roles.md) |
+| `/preguntas-frecuentes` | `PreguntasFrecuentes` | Público | [12](12-preguntas-frecuentes.md) |
 | `/login-confirmado` | `RoleRedirect` | Cualquier sesión | [02](02-autenticacion-y-roles.md) |
 | `/otp` | `Otp` | Requiere rol `TIENDA` | [03](03-generacion-y-redencion-otp.md) |
 | `/historial-codigos` | `Historial` | Cualquier rol **excepto** `TIENDA` | [04](04-historial-y-reportes.md) |

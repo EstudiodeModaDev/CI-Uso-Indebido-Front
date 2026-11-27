@@ -2,7 +2,7 @@ import { useState } from 'react'
 import type { FormEvent } from 'react'
 import toast from 'react-hot-toast'
 import './Login.css'
-import { useNavigate } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { useAuth } from '../../Funcionalidades/authentication/hooks/useAuthentication'
 import AuthLayout from '../common/AuthLayout'
 import OlvidePasswordModal from './OlvidePasswordModal'
@@ -219,6 +219,9 @@ function Login() {
             >
               Olvidaste tu contrasena?
             </button>
+            <Link to="/preguntas-frecuentes" className="login__link">
+              Preguntas frecuentes
+            </Link>
           </div>
 
           <button className="login__submit" type="submit" disabled={isSubmitting}>
