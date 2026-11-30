@@ -231,6 +231,8 @@ function Login() {
         </form>
 
         <p className="login__footer">
+          Plataforma interna de Estudio de Moda para colaboradores autorizados.
+          <br />
           © {new Date().getFullYear()} Estudio de Moda. Todos los derechos
           reservados.
         </p>

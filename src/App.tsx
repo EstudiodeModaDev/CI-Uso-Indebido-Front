@@ -1,6 +1,6 @@
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
 import { Toaster } from 'react-hot-toast'
-import { lazy, Suspense } from 'react'
+import React, { lazy, Suspense } from 'react'
 import Login from './components/Login/Login'
 import Otp from './components/Otp/Otp'
 import Historial from './components/Historial/Historial'
@@ -27,6 +27,10 @@ interface ProtectedRouteProps {
 
 function ProtectedRoute({ children, requireRole, blockRole }: ProtectedRouteProps) {
   const { session, loading, hasRole, profile } = useAuth()
+
+  React.useEffect(() => {
+    console.log(session?.access_token)
+  }, [session])
 
   if (loading) return null // o un spinner
 
@@ -58,7 +62,6 @@ function RoleRedirect() {
 
   return <Navigate to={hasRole(ROLE_TIENDAS) ? '/otp' : '/historial-codigos'} replace />
 }
-
 
 function App() {
 
