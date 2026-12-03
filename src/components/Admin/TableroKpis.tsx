@@ -4,14 +4,17 @@ import AuthLayout from '../common/AuthLayout'
 import { DonaEstados, TendenciaDiaria } from './KpisGraficos'
 import {
   CierreCodigos,
-  FacturasNoEncontradas,
-  PersonasTop,
-  TablaTiendas,
+  ErpFrenteBd,
+  FacturasErp,
+  Personas,
   TiendasQueAnulan,
+  TiendasUso,
 } from './KpisSecciones'
 import { useKpis } from '../../Funcionalidades/kpis/hooks/useKpis'
+import { useExportarTablero } from '../../Funcionalidades/kpis/hooks/useExportarTablero'
 import { formatCop } from '../../Funcionalidades/code/utils/otp.utils'
 import {
+  erpCompleto,
   formatFechaCorta,
   formatMinutos,
   formatNumero,
@@ -22,6 +25,7 @@ import {
 function TableroKpis() {
   const { data, isLoading, error, from, setFrom, to, setTo, erroresRango, appliedRange, aplicar, hoy } =
     useKpis()
+  const { isExporting, exportar } = useExportarTablero()
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
@@ -31,6 +35,12 @@ function TableroKpis() {
   const totals = data?.totals
   const stores = data?.stores
   const facturas = data?.invoicesNotFound
+  const totalErp = erpCompleto(data?.totals_erp) ? data?.totals_erp : undefined
+  // Diferencia ERP − BD en las mismas facturas; null si no hay datos o es menor a $1
+  const diferenciaErp =
+    totalErp && Math.abs(totalErp.totalSales - totalErp.dbSalesFound) >= 1
+      ? totalErp.totalSales - totalErp.dbSalesFound
+      : null
 
   return (
     <AuthLayout
@@ -89,33 +99,43 @@ function TableroKpis() {
             </button>
           </form>
 
-          <p className="kpis__range">
-            Del {formatFechaCorta(appliedRange.from)} al {formatFechaCorta(appliedRange.to)}
-          </p>
+          <div className="kpis__range-row">
+            <p className="kpis__range">
+              Del {formatFechaCorta(appliedRange.from)} al {formatFechaCorta(appliedRange.to)}
+            </p>
+            <button
+              type="button"
+              className="kpis__export"
+              onClick={() => data && exportar(data)}
+              disabled={!data || isLoading || isExporting}
+            >
+              {isExporting ? 'Exportando...' : 'Exportar a Excel'}
+            </button>
+          </div>
 
           {error && <p className="kpis__error">{error}</p>}
 
           {isLoading && !data && <p className="kpis__loading">Cargando indicadores...</p>}
 
           {data && totals && stores && (
-            <div className={`kpis__content${isLoading ? ' kpis__content--refreshing' : ''}`} aria-busy={isLoading}>
+            <div
+              // Un rango nuevo vuelve a montar las secciones: tablas en la página 1 y pestañas por defecto
+              key={`${data.range.from}_${data.range.to}`}
+              className={`kpis__content${isLoading ? ' kpis__content--refreshing' : ''}`} aria-busy={isLoading}>
               <section className="kpis__section" aria-labelledby="kpis-resumen">
                 <h2 id="kpis-resumen">Resumen</h2>
                 <ul className="kpis__stats">
                   <li className="kpis__stat kpis__stat--hero">
-                    <span className="kpis__stat-label">Venta total</span>
+                    <span className="kpis__stat-label">Venta con código</span>
                     <span className="kpis__stat-value">{formatCop(totals.totalSales)}</span>
                     <span className="kpis__stat-detail">Compras con código redimido</span>
                   </li>
                   <li className="kpis__stat">
                     <span className="kpis__stat-label">Códigos redimidos</span>
                     <span className="kpis__stat-value">{formatNumero(totals.redeemed)}</span>
-                    <span className="kpis__stat-detail">de {formatNumero(totals.generated)} generados</span>
-                  </li>
-                  <li className="kpis__stat">
-                    <span className="kpis__stat-label">Tasa de redención</span>
-                    <span className="kpis__stat-value">{formatProporcion(totals.redemptionRate)}</span>
-                    <span className="kpis__stat-detail">Redimidos sobre generados</span>
+                    <span className="kpis__stat-detail">
+                      de {formatNumero(totals.generated)} generados · {formatProporcion(totals.redemptionRate)}
+                    </span>
                   </li>
                   <li className="kpis__stat">
                     <span className="kpis__stat-label">Ticket promedio</span>
@@ -123,20 +143,30 @@ function TableroKpis() {
                     <span className="kpis__stat-detail">Venta por código redimido</span>
                   </li>
                   <li className="kpis__stat">
-                    <span className="kpis__stat-label">Tiempo promedio a redención</span>
+                    <span className="kpis__stat-label">Tiempo a redención</span>
                     <span className="kpis__stat-value">{formatMinutos(totals.avgMinutesToRedeem)}</span>
-                    <span className="kpis__stat-detail">Desde que se genera hasta que se redime</span>
+                    <span className="kpis__stat-detail">Promedio desde que se genera</span>
                   </li>
-                  <li className="kpis__stat">
-                    <span className="kpis__stat-label">Reportes de uso indebido</span>
-                    <span className="kpis__stat-value">{formatNumero(totals.misuseReports)}</span>
-                    <span className="kpis__stat-detail">Reportados por los beneficiarios</span>
+                </ul>
+
+                <ul className="kpis__alerts" aria-label="Alertas">
+                  <li>
+                    <span className={`kpis__alert${totals.misuseReports > 0 ? ' kpis__alert--danger' : ''}`}>
+                      <strong>{formatNumero(totals.misuseReports)}</strong> reportes de uso indebido
+                    </span>
                   </li>
-                  <li className="kpis__stat">
-                    <span className="kpis__stat-label">Facturas no encontradas en el ERP</span>
-                    <span className="kpis__stat-value">{facturas ? formatNumero(facturas.total) : '—'}</span>
-                    <span className="kpis__stat-detail">Estado actual, no depende del rango</span>
-                  </li>
+                  {facturas && (
+                    <li>
+                      <a
+                        href="#conciliacion-erp"
+                        className={`kpis__alert kpis__alert--link${facturas.total > 0 ? ' kpis__alert--danger' : ''}`}
+                      >
+                        <strong>{formatNumero(facturas.total)}</strong> facturas no encontradas en el ERP
+                        {diferenciaErp !== null &&
+                          ` · diferencia ${diferenciaErp > 0 ? '+' : ''}${formatCop(diferenciaErp)}`}
+                      </a>
+                    </li>
+                  )}
                 </ul>
               </section>
 
@@ -193,18 +223,7 @@ function TableroKpis() {
                   </div>
                 </div>
 
-                <div className="kpis__stores">
-                  <TablaTiendas
-                    titulo="Top 5 con más uso"
-                    tiendas={stores.top}
-                    vacio="Ninguna tienda generó códigos en este rango."
-                  />
-                  <TablaTiendas
-                    titulo="5 con menos uso"
-                    tiendas={stores.bottom}
-                    vacio="Ninguna tienda generó códigos en este rango."
-                  />
-                </div>
+                <TiendasUso tiendas={stores.top} />
 
                 <div className="kpis__block">
                   <h3>
@@ -229,17 +248,26 @@ function TableroKpis() {
               <div className="kpis__divider" />
 
               <section className="kpis__section" aria-labelledby="kpis-personas">
-                <h2 id="kpis-personas">Personas con más códigos generados</h2>
-                <PersonasTop personas={data.persons?.top} />
+                <h2 id="kpis-personas">Personas con códigos generados</h2>
+                <Personas personas={data.persons?.top} />
               </section>
 
               <div className="kpis__divider" />
 
-              <section className="kpis__section" aria-labelledby="kpis-facturas">
-                <h2 id="kpis-facturas">
-                  Facturas no encontradas en el ERP <span className="kpis__pill">Estado actual</span>
-                </h2>
-                <FacturasNoEncontradas facturas={facturas} />
+              <section
+                id="conciliacion-erp"
+                className="kpis__section kpis__section--anchor"
+                aria-labelledby="kpis-erp"
+              >
+                <h2 id="kpis-erp">Conciliación con el ERP</h2>
+                <ErpFrenteBd data={data} />
+
+                <div className="kpis__block">
+                  <h3>
+                    Facturas <span className="kpis__pill">Estado actual</span>
+                  </h3>
+                  <FacturasErp noEncontradas={facturas} encontradas={data.invoicesFound} />
+                </div>
               </section>
             </div>
           )}

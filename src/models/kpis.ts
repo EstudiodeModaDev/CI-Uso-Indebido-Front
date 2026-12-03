@@ -66,6 +66,25 @@ export interface InvoiceNotFound {
   lastSource: InvoiceCheckSource
 }
 
+// Factura que el ERP sí tiene (Invoices_Copy), con el valor que registró la BD al redimir
+export interface InvoiceFound {
+  invoiceNumber: string
+  storeCode: string | null
+  storeName: string | null
+  invoiceDate: string | null
+  status: string | null
+  document: string | null
+  buyerName: string | null
+  sellerName: string | null
+  cashier: string | null
+  grossValue: number | null
+  discountValue: number | null
+  itemsSold: string | null
+  // valor_compra del código REDIMIDO con ese número de factura y esa cédula (null si no hay)
+  dbValue: number | null
+  redeemedAt: string | null
+}
+
 export interface OtpKpis {
   range: { from: string; to: string }
   totals: {
@@ -77,6 +96,19 @@ export interface OtpKpis {
     redemptionRate: number
     avgMinutesToRedeem: number
     misuseReports: number
+  }
+  // ERP frente a la BD sobre los mismos códigos: redimidos generados en el rango con número
+  // de factura. Opcional al leer: puede no venir si el backend aún no lo despliega
+  totals_erp?: {
+    // ERP: valor bruto menos descuento de las facturas encontradas (antes de impuestos)
+    totalSales: number
+    averageTicket: number
+    // Redimidos cuya factura está en el ERP
+    founded_invoices: number
+    // Redimidos con número de factura
+    redeemedWithInvoice: number
+    // BD: valor registrado al redimir, en esas mismas facturas encontradas
+    dbSalesFound: number
   }
   statusBreakdown: {
     redeemed: number
@@ -94,23 +126,31 @@ export interface OtpKpis {
     unknown: number
   }
   stores: {
+    // Todas las tiendas con uso en el rango, de más a menos uso (el tablero ordena "menos uso" en el cliente)
     top: StoreUsage[]
+    // 5 con menos uso; se conserva por compatibilidad, el tablero ya no lo usa
     bottom: StoreUsage[]
     neverUsed: StoreSinUso[]
     activeStores: number
     storesWithUsage: number
-    // Top 5 tiendas que más anulan. Opcional al leer: puede no venir si el backend aún no lo despliega
+    // Todas las tiendas con anulaciones, de la que más anula a la que menos. Opcional al leer: puede no venir si el backend aún no lo despliega
     topAnnulling?: StoreAnnulment[]
   }
-  // Top 10 personas a las que más códigos se les generan. Opcional al leer (ver topAnnulling)
+  // Todas las personas con códigos generados en el rango, de más a menos. Opcional al leer (ver topAnnulling)
   persons?: {
     top?: PersonUsage[]
   }
-  // Estado actual (NO depende del rango). items: ordenados por lastCheckedAt desc, máx. 200.
+  // Estado actual (NO depende del rango). items: ordenados por lastCheckedAt desc, todos.
   // Opcional al leer: puede no venir si el backend aún no lo despliega
   invoicesNotFound?: {
     total: number
     items: InvoiceNotFound[]
+  }
+  // Todas las facturas del ERP (NO depende del rango), por invoiceDate desc.
+  // Opcional al leer (ver invoicesNotFound)
+  invoicesFound?: {
+    total: number
+    items: InvoiceFound[]
   }
   daily: Array<{ date: string; generated: number; redeemed: number; sales: number }>
 }

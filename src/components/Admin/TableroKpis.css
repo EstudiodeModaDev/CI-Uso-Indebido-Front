@@ -9,6 +9,9 @@
   --kpis-color-bloqueado: var(--color-danger);
   --kpis-color-anulado: var(--color-text-muted);
   --kpis-color-generado: var(--color-text-muted);
+  /* Curva de salida fuerte para la respuesta al presionar (más rápida al inicio) */
+  --kpis-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --kpis-press-duration: 160ms;
 
   display: flex;
   flex-direction: column;
@@ -106,12 +109,18 @@
   cursor: pointer;
   transition:
     background var(--transition-fast),
-    transform var(--transition-fast);
+    transform var(--kpis-press-duration) var(--kpis-ease-out);
 }
 
-.kpis__submit:hover:not(:disabled) {
-  background: var(--color-primary-hover);
-  transform: translateY(-1px);
+@media (hover: hover) and (pointer: fine) {
+  .kpis__submit:hover:not(:disabled) {
+    background: var(--color-primary-hover);
+  }
+}
+
+/* Respuesta al presionar: el botón confirma que recibió el clic */
+.kpis__submit:active:not(:disabled) {
+  transform: scale(0.97);
 }
 
 .kpis__submit:disabled {
@@ -127,6 +136,15 @@
   gap: var(--space-3);
   font-size: var(--font-size-sm);
   color: var(--color-text-secondary);
+}
+
+/* Rango aplicado y exportación: el Excel corresponde a este rango */
+.kpis__range-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-3);
   margin-bottom: var(--space-6);
 }
 
@@ -244,6 +262,127 @@
 
 .kpis__stat--hero .kpis__stat-value {
   font-size: var(--font-size-2xl);
+}
+
+/* Alertas bajo el Resumen: una línea por señal, la del ERP lleva a su sección */
+.kpis__alerts {
+  list-style: none;
+  margin: var(--space-4) 0 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+
+.kpis__alert {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-full);
+  font-size: var(--font-size-sm);
+  color: var(--color-text-secondary);
+}
+
+.kpis__alert strong {
+  color: var(--color-text);
+  font-weight: var(--font-weight-semibold);
+}
+
+.kpis__alert--danger {
+  border-color: transparent;
+  color: var(--color-danger);
+  background: var(--color-danger-soft);
+}
+
+.kpis__alert--danger strong {
+  color: var(--color-danger);
+}
+
+.kpis__alert--link {
+  text-decoration: none;
+  transition:
+    border-color var(--transition-fast),
+    transform var(--kpis-press-duration) var(--kpis-ease-out);
+}
+
+.kpis__alert--link:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .kpis__alert--link:hover {
+    border-color: var(--color-border-strong);
+  }
+}
+
+.kpis__alert--link:active {
+  transform: scale(0.97);
+}
+
+/* El enlace de la alerta no deja el título pegado al borde superior */
+.kpis__section--anchor {
+  scroll-margin-top: var(--space-6);
+}
+
+/* Selector de facturas: cambia de vista sin animación (se usa muchas veces) */
+.kpis__segmented {
+  display: inline-flex;
+  gap: var(--space-1);
+  padding: var(--space-1);
+  margin-bottom: var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-alt);
+}
+
+.kpis__segmented-option {
+  font: inherit;
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-4);
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  transition: transform var(--kpis-press-duration) var(--kpis-ease-out);
+}
+
+.kpis__segmented-option[aria-selected='true'] {
+  background: var(--color-surface);
+  border-color: var(--color-border-strong);
+  color: var(--color-text);
+  font-weight: var(--font-weight-semibold);
+}
+
+.kpis__segmented-option:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .kpis__segmented-option[aria-selected='false']:hover {
+    color: var(--color-text);
+  }
+}
+
+.kpis__segmented-option:active {
+  transform: scale(0.97);
+}
+
+.kpis__segmented-count {
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-medium);
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-full);
+  background: var(--color-primary-soft);
+  color: var(--color-primary);
 }
 
 /* Gráficos */
@@ -571,12 +710,6 @@
   background: var(--color-primary);
 }
 
-.kpis__stores {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--space-6);
-}
-
 .kpis__block {
   min-width: 0;
 }
@@ -711,7 +844,8 @@
   gap: var(--space-3);
 }
 
-.kpis__pagination-actions button {
+.kpis__pagination-actions button,
+.kpis__export {
   font: inherit;
   font-weight: var(--font-weight-medium);
   padding: var(--space-2) var(--space-4);
@@ -720,14 +854,25 @@
   background: transparent;
   color: var(--color-text);
   cursor: pointer;
-  transition: background var(--transition-fast);
+  transition:
+    background var(--transition-fast),
+    transform var(--kpis-press-duration) var(--kpis-ease-out);
 }
 
-.kpis__pagination-actions button:hover:not(:disabled) {
-  background: var(--color-surface-alt);
+@media (hover: hover) and (pointer: fine) {
+  .kpis__pagination-actions button:hover:not(:disabled),
+  .kpis__export:hover:not(:disabled) {
+    background: var(--color-surface-alt);
+  }
 }
 
-.kpis__pagination-actions button:disabled {
+.kpis__pagination-actions button:active:not(:disabled),
+.kpis__export:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.kpis__pagination-actions button:disabled,
+.kpis__export:disabled {
   opacity: 0.6;
   cursor: not-allowed;
 }
@@ -779,8 +924,7 @@
 }
 
 @media (max-width: 900px) {
-  .kpis__charts,
-  .kpis__stores {
+  .kpis__charts {
     grid-template-columns: minmax(0, 1fr);
   }
 }
@@ -864,6 +1008,17 @@
   }
 }
 
+/* Movimiento reducido: sin escalas al presionar; los cambios de color y opacidad se conservan */
+@media (prefers-reduced-motion: reduce) {
+  .kpis__submit:active:not(:disabled),
+  .kpis__pagination-actions button:active:not(:disabled),
+  .kpis__export:active:not(:disabled),
+  .kpis__alert--link:active,
+  .kpis__segmented-option:active {
+    transform: none;
+  }
+}
+
 @media (max-width: 480px) {
   .kpis__card {
     padding: var(--space-6) var(--space-4);
@@ -872,4 +1027,11 @@
   .kpis__header h1 {
     font-size: var(--font-size-xl);
   }
+}
+
+/* Panel de las pestañas de facturas: enfocable con teclado (patrón ARIA de tabs) */
+.kpis__tabpanel:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
 }

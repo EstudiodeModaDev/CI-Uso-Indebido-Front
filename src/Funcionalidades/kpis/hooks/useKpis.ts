@@ -76,6 +76,7 @@ export function useKpis(): UseKpisResult {
 
       try {
         const resultado = await obtenerKpisRequest(appliedRange)
+        console.log('Kpis obtenidos', resultado.totals_erp)
         if (!cancelled) {
           setData(resultado)
         }
