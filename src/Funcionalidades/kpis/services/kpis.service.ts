@@ -144,7 +144,7 @@ export function exportTableroToExcel(data: OtpKpis): void {
         Valor: erp.dbSalesFound,
       },
       {
-        Indicador: 'Venta según el ERP en esas facturas (COP)',
+        Indicador: 'Venta neta según el ERP en esas facturas (COP)',
         Valor: erp.totalSales,
       },
       {

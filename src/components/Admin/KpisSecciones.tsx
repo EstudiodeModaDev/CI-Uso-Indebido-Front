@@ -546,7 +546,7 @@ export function ErpFrenteBd({ data }: { data: OtpKpis }) {
         <li className="kpis__compare-item">
           <span className="kpis__compare-label">Venta según el ERP</span>
           <span className="kpis__compare-value">{formatCop(ventasErp)}</span>
-          <span className="kpis__compare-detail">Valor bruto menos descuento, antes de impuestos</span>
+          <span className="kpis__compare-detail">Valor neto de esas facturas (las que lo traen)</span>
         </li>
         <li className={`kpis__compare-item${hayDiferencia(diferencia) ? ' kpis__compare-item--highlight' : ''}`}>
           <span className="kpis__compare-label">Diferencia (ERP − BD)</span>
@@ -593,7 +593,7 @@ function FacturasEncontradas({ facturas }: { facturas: OtpKpis['invoicesFound'] 
     <>
       <p className="kpis__note">
         Facturas que el ERP sí tiene, de la más reciente a la más antigua, frente al valor que registró la BD al redimir
-        el código. Valor ERP: bruto menos descuento. Se marca la diferencia cuando no coinciden.{' '}
+        el código. Valor ERP: valor neto. Se marca la diferencia cuando no coinciden.{' '}
         {conDiferencia > 0
           ? `${formatNumero(conDiferencia)} de ${formatNumero(items.length)} con diferencia.`
           : 'Ninguna presenta diferencias.'}

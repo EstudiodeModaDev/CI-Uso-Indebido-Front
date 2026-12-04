@@ -79,6 +79,8 @@ export interface InvoiceFound {
   cashier: string | null
   grossValue: number | null
   discountValue: number | null
+  // ValorNeto: valor ERP de los KPI. Opcional al leer: un backend anterior no lo envía
+  netValue?: number | null
   itemsSold: string | null
   // valor_compra del código REDIMIDO con ese número de factura y esa cédula (null si no hay)
   dbValue: number | null
@@ -100,7 +102,7 @@ export interface OtpKpis {
   // ERP frente a la BD sobre los mismos códigos: redimidos generados en el rango con número
   // de factura. Opcional al leer: puede no venir si el backend aún no lo despliega
   totals_erp?: {
-    // ERP: valor bruto menos descuento de las facturas encontradas (antes de impuestos)
+    // ERP: suma de ValorNeto de las facturas encontradas que lo traen
     totalSales: number
     averageTicket: number
     // Redimidos cuya factura está en el ERP

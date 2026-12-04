@@ -76,9 +76,9 @@ export function muchasTiendas(persona: PersonUsage) {
   return persona.storesCount >= MIN_TIENDAS_SENAL
 }
 
-// Valor de la factura en el ERP: bruto menos descuento (null si no trae bruto)
+// Valor de la factura en el ERP: ValorNeto (null si no lo trae)
 export function valorErp(factura: InvoiceFound) {
-  return factura.grossValue == null ? null : factura.grossValue - (factura.discountValue ?? 0)
+  return factura.netValue ?? null
 }
 
 // ERP − BD; null si falta alguno de los dos
