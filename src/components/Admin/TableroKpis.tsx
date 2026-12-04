@@ -23,7 +23,7 @@ import {
 } from '../../Funcionalidades/kpis/utils/kpis.utils'
 
 function TableroKpis() {
-  const { data, isLoading, error, from, setFrom, to, setTo, erroresRango, appliedRange, aplicar, hoy } =
+  const { data, isLoading, error, from, setFrom, to, setTo, erroresRango, appliedRange, aplicar, hoy, forzarActualizacion, isSyncing } =
     useKpis()
   const { isExporting, exportar } = useExportarTablero()
 
@@ -110,6 +110,14 @@ function TableroKpis() {
               disabled={!data || isLoading || isExporting}
             >
               {isExporting ? 'Exportando...' : 'Exportar a Excel'}
+            </button>
+            <button
+              type="button"
+              className="kpis__export"
+              onClick={forzarActualizacion}
+              disabled={isLoading || isSyncing}
+            >
+              {isSyncing ? 'Sincronizando...' : 'Sincronizar facturas con ERP'}
             </button>
           </div>
 

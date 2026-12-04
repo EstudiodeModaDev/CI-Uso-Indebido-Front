@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { KpisRango, OtpKpis } from '../../../models/kpis'
-import { KPIS_MAX_RANGE_DAYS, obtenerKpisRequest } from '../services/kpis.service'
+import { forzarActualizacionFacturas, KPIS_MAX_RANGE_DAYS, obtenerKpisRequest } from '../services/kpis.service'
+import toast from 'react-hot-toast'
 
 const DIA_MS = 24 * 60 * 60 * 1000
 
@@ -54,6 +55,8 @@ interface UseKpisResult {
   appliedRange: KpisRango
   aplicar: () => void
   hoy: string
+  forzarActualizacion: () => void
+  isSyncing: boolean
 }
 
 export function useKpis(): UseKpisResult {
@@ -65,6 +68,7 @@ export function useKpis(): UseKpisResult {
 
   const [data, setData] = useState<OtpKpis | null>(null)
   const [isLoading, setIsLoading] = useState(false)
+  const [isSyncing, setIsSyncing] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
@@ -106,6 +110,21 @@ export function useKpis(): UseKpisResult {
     setAppliedRange({ from, to })
   }, [from, to])
 
+  const forzarActualizacion = useCallback(async () => {
+    setIsSyncing(true)
+    try{
+      const resultado = await forzarActualizacionFacturas()
+      console.log('Actualización de facturas forzada', resultado)
+      toast.success('Se ha forzado la actualización de facturas. Los KPIs se actualizarán en la próxima consulta.')
+    } catch (err) {
+      console.error('Error al forzar actualización de facturas', err)
+      toast.error('Error al forzar actualización de facturas.')
+    } finally {
+      setIsSyncing(false)
+    }
+    
+  }, [])
+
   return {
     data,
     isLoading,
@@ -118,5 +137,7 @@ export function useKpis(): UseKpisResult {
     appliedRange,
     aplicar,
     hoy: inicial.to,
+    forzarActualizacion,
+    isSyncing
   }
 }

@@ -283,3 +283,9 @@ export function exportTableroToExcel(data: OtpKpis): void {
   )
   XLSX.writeFile(libro, `tablero-kpis-${data.range.from}_a_${data.range.to}.xlsx`)
 }
+
+export function forzarActualizacionFacturas() {
+  // Se fuerza la actualización de los KPIs en el backend, para que la próxima vez que se consulte
+  // el tablero se obtenga un resultado actualizado. No devuelve nada, el backend responde 204.
+  return api.post('/synchronization/invoices')
+}
